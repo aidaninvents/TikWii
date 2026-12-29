@@ -71,6 +71,17 @@ def ytdlp_cmd():
         return None
 
 
+def ffmpeg_bin():
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
 def search_tiktok(query: str):
     ytc = ytdlp_cmd()
     if not ytc:
@@ -221,7 +232,7 @@ class TikWiiHandler(BaseHTTPRequestHandler):
                 "ok": True,
                 "name": "TikWii Beta",
                 "ytDlp": bool(ytdlp_cmd()),
-                "ffmpeg": bool(shutil.which("ffmpeg")),
+                "ffmpeg": bool(ffmpeg_bin()),
                 "clips": len(FEED),
             })
 
@@ -257,7 +268,8 @@ class TikWiiHandler(BaseHTTPRequestHandler):
             fpath, err = ensure_downloaded(clip)
             if err or not fpath:
                 return self.send_json(500, {"ok": False, "error": err or "Download failed"})
-            if not shutil.which("ffmpeg"):
+            ff = ffmpeg_bin()
+            if not ff:
                 return self.send_json(500, {"ok": False, "error": "ffmpeg not installed"})
 
             self.send_response(200)
@@ -267,7 +279,7 @@ class TikWiiHandler(BaseHTTPRequestHandler):
             self.end_headers()
 
             cmd = [
-                "ffmpeg", "-loglevel", "error",
+                ff, "-loglevel", "error",
                 "-stream_loop", "-1",
                 "-re", "-i", str(fpath),
                 "-vf", "scale=240:426:force_original_aspect_ratio=increase,crop=240:426,fps=12",
