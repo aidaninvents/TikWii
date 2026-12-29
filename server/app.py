@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -59,15 +60,27 @@ def get_clip(clip_id: str):
     return None
 
 
+def ytdlp_cmd():
+    exe = shutil.which("yt-dlp")
+    if exe:
+        return [exe]
+    try:
+        import yt_dlp  # noqa: F401
+        return [sys.executable, "-m", "yt_dlp"]
+    except Exception:
+        return None
+
+
 def search_tiktok(query: str):
-    if not shutil.which("yt-dlp"):
+    ytc = ytdlp_cmd()
+    if not ytc:
         return [], "yt-dlp not installed"
 
     # Try native TikTok search first, fallback to Shorts/TikTok via ytsearch
     results = []
     for target in (f"tiktoksearch10:{query}", f"ytsearch10:{query} tiktok"):
         proc = subprocess.run(
-            ["yt-dlp", "--dump-json", "--flat-playlist", "--no-warnings", target],
+            [*ytc, "--dump-json", "--flat-playlist", "--no-warnings", target],
             capture_output=True, text=True, timeout=45
         )
         if proc.returncode == 0 and proc.stdout.strip():
@@ -115,13 +128,14 @@ def ensure_downloaded(clip: dict):
         if fp.exists():
             return fp, None
 
-    if not shutil.which("yt-dlp"):
+    ytc = ytdlp_cmd()
+    if not ytc:
         return None, "yt-dlp not installed"
 
     out_tmpl = str(CACHE_DIR / f"{clip['id']}.%(ext)s")
     proc = subprocess.run(
         [
-            "yt-dlp", "--no-playlist",
+            *ytc, "--no-playlist",
             "-f", "bv*[height<=720][ext=mp4]+ba/b[height<=720]/b",
             "--merge-output-format", "mp4",
             "-o", out_tmpl,
@@ -143,10 +157,11 @@ def ensure_downloaded(clip: dict):
 
 
 def add_url(url: str):
-    if not shutil.which("yt-dlp"):
+    ytc = ytdlp_cmd()
+    if not ytc:
         return None, "yt-dlp not installed"
     proc = subprocess.run(
-        ["yt-dlp", "--no-playlist", "--dump-json", "--skip-download", url],
+        [*ytc, "--no-playlist", "--dump-json", "--skip-download", url],
         capture_output=True, text=True, timeout=45
     )
     if proc.returncode != 0:
@@ -205,7 +220,7 @@ class TikWiiHandler(BaseHTTPRequestHandler):
             return self.send_json(200, {
                 "ok": True,
                 "name": "TikWii Beta",
-                "ytDlp": bool(shutil.which("yt-dlp")),
+                "ytDlp": bool(ytdlp_cmd()),
                 "ffmpeg": bool(shutil.which("ffmpeg")),
                 "clips": len(FEED),
             })

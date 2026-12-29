@@ -22,8 +22,8 @@
 
 #include "font_smooth.h"
 
-#define TIKWII_VERSION       "0.2.0-beta"
-#define DEFAULT_SERVER_HOST  "192.168.1.100"
+#define TIKWII_VERSION       "0.2.1-beta"
+#define DEFAULT_SERVER_HOST  "192.168.1.175"
 #define DEFAULT_SERVER_PORT  8096
 #define MAX_CLIPS            24
 #define MAX_JPEG_BUF         (256 * 1024)
@@ -936,16 +936,59 @@ int main(int argc, char **argv) {
     while (1) {
         WPAD_ScanPads();
         u32 down = WPAD_ButtonsDown(0);
+        u32 held = WPAD_ButtonsHeld(0);
 
         if (down & WPAD_BUTTON_HOME) break;
 
-        /* Update Wii Hand IR pointer */
+        /* Update Wii Hand from IR pointer (real Wii / Dolphin mouse) */
         ir_t ir;
         WPAD_IR(WPAD_CHAN_0, &ir);
         bool moved = false;
         if (ir.valid) {
             int nx = (int)ir.x;
             int ny = (int)ir.y;
+            if (nx < 0) nx = 0; if (nx > 639) nx = 639;
+            if (ny < 0) ny = 0; if (ny > 479) ny = 479;
+            if (nx != g_ptr_x || ny != g_ptr_y) {
+                cursor_restore();
+                g_ptr_x = nx;
+                g_ptr_y = ny;
+                moved = true;
+            }
+            g_ptr_valid = true;
+        } else if (ir.raw_valid) {
+            int nx = (int)((ir.sx * 640) / 1024);
+            int ny = (int)((ir.sy * 480) / 768);
+            if (nx < 0) nx = 0; if (nx > 639) nx = 639;
+            if (ny < 0) ny = 0; if (ny > 479) ny = 479;
+            if (nx != g_ptr_x || ny != g_ptr_y) {
+                cursor_restore();
+                g_ptr_x = nx;
+                g_ptr_y = ny;
+                moved = true;
+            }
+            g_ptr_valid = true;
+        }
+
+        /* Also allow smooth D-Pad / Nunchuk stick movement of Wii Hand */
+        int dx = 0, dy = 0;
+        if (held & WPAD_BUTTON_LEFT)  dx -= 6;
+        if (held & WPAD_BUTTON_RIGHT) dx += 6;
+        if (held & WPAD_BUTTON_UP)    dy -= 6;
+        if (held & WPAD_BUTTON_DOWN)  dy += 6;
+
+        expansion_t exp;
+        WPAD_Expansion(WPAD_CHAN_0, &exp);
+        if (exp.type == WPAD_EXP_NUNCHUK) {
+            int jx = (int)exp.nunchuk.js.pos.x - (int)exp.nunchuk.js.center.x;
+            int jy = (int)exp.nunchuk.js.pos.y - (int)exp.nunchuk.js.center.y;
+            if (abs(jx) > 12) dx += jx / 12;
+            if (abs(jy) > 12) dy -= jy / 12;
+        }
+
+        if (dx != 0 || dy != 0) {
+            int nx = g_ptr_x + dx;
+            int ny = g_ptr_y + dy;
             if (nx < 0) nx = 0; if (nx > 639) nx = 639;
             if (ny < 0) ny = 0; if (ny > 479) ny = 479;
             if (nx != g_ptr_x || ny != g_ptr_y) {
@@ -972,15 +1015,13 @@ int main(int argc, char **argv) {
 
         if (g_hover_btn != prev_hover) {
             draw_ui();
+            VIDEO_Flush();
         } else if (moved) {
             cursor_draw();
+            VIDEO_Flush();
         }
 
         if (g_search_open) {
-            if (down & WPAD_BUTTON_UP)    { g_kb_row = (g_kb_row + 3) % 4; draw_ui(); }
-            if (down & WPAD_BUTTON_DOWN)  { g_kb_row = (g_kb_row + 1) % 4; draw_ui(); }
-            if (down & WPAD_BUTTON_LEFT)  { g_kb_col = (g_kb_col + 9) % 10; draw_ui(); }
-            if (down & WPAD_BUTTON_RIGHT) { g_kb_col = (g_kb_col + 1) % 10; draw_ui(); }
             if (down & WPAD_BUTTON_B) {
                 size_t ql = strlen(g_query);
                 if (ql > 0) g_query[ql - 1] = '\0';
@@ -1008,22 +1049,17 @@ int main(int argc, char **argv) {
                 } else if (g_hover_btn == BTN_KB_CLOSE) {
                     g_search_open = false;
                 } else {
-                    /* Check IR click directly on keyboard key */
                     int bx = 86, by = 82, kw = 38, kh = 32, gap = 4;
                     int gx0 = bx + 26, gy0 = by + 110;
-                    char typed = KB_ROWS[g_kb_row][g_kb_col];
-                    if (g_ptr_valid) {
-                        for (int r = 0; r < 4; r++) {
-                            for (int c = 0; c < 10; c++) {
-                                if (hit_test_rect(g_ptr_x, g_ptr_y, gx0 + c * (kw + gap), gy0 + r * (kh + gap), kw, kh)) {
-                                    g_kb_row = r; g_kb_col = c;
-                                    typed = KB_ROWS[r][c];
-                                }
+                    for (int r = 0; r < 4; r++) {
+                        for (int c = 0; c < 10; c++) {
+                            if (hit_test_rect(g_ptr_x, g_ptr_y, gx0 + c * (kw + gap), gy0 + r * (kh + gap), kw, kh)) {
+                                g_kb_row = r; g_kb_col = c;
+                                size_t ql = strlen(g_query);
+                                if (ql + 1 < sizeof(g_query)) { g_query[ql] = KB_ROWS[r][c]; g_query[ql + 1] = '\0'; }
                             }
                         }
                     }
-                    size_t ql = strlen(g_query);
-                    if (ql + 1 < sizeof(g_query)) { g_query[ql] = typed; g_query[ql + 1] = '\0'; }
                 }
                 draw_ui();
             }
@@ -1031,12 +1067,6 @@ int main(int argc, char **argv) {
             if (down & WPAD_BUTTON_1 || down & WPAD_BUTTON_MINUS) {
                 g_search_open = true;
                 draw_ui();
-            }
-            if ((down & WPAD_BUTTON_DOWN) && g_clip_count > 0) {
-                handle_button_click(BTN_NEXT);
-            }
-            if ((down & WPAD_BUTTON_UP) && g_clip_count > 0) {
-                handle_button_click(BTN_PREV);
             }
             if (down & WPAD_BUTTON_B) {
                 handle_button_click(BTN_PAUSE);
