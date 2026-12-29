@@ -206,7 +206,7 @@ class TikWiiHandler(BaseHTTPRequestHandler):
         print(f"[TikWii] {self.address_string()} - {fmt % args}")
 
     def send_json(self, code, obj):
-        body = json.dumps(obj).encode("utf-8")
+        body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))

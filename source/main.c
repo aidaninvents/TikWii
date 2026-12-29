@@ -22,7 +22,7 @@
 
 #include "font_smooth.h"
 
-#define TIKWII_VERSION       "0.2.1-beta"
+#define TIKWII_VERSION       "0.2.2-beta"
 #define DEFAULT_SERVER_HOST  "192.168.1.175"
 #define DEFAULT_SERVER_PORT  8096
 #define MAX_CLIPS            24
@@ -519,10 +519,16 @@ static void url_encode(const char *src, char *dst, size_t dst_sz) {
 
 static bool json_get_str(const char *obj, const char *key, char *out, size_t out_sz) {
     char pat[48];
-    snprintf(pat, sizeof(pat), "\"%s\":\"", key);
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
     const char *p = strstr(obj, pat);
     if (!p) return false;
     p += strlen(pat);
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != ':') return false;
+    p++;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != '"') return false;
+    p++;
     size_t i = 0;
     while (*p && *p != '"' && i + 1 < out_sz) {
         if (*p == '\\' && p[1]) p++;
@@ -534,11 +540,14 @@ static bool json_get_str(const char *obj, const char *key, char *out, size_t out
 
 static int json_get_int(const char *obj, const char *key, int fallback) {
     char pat[48];
-    snprintf(pat, sizeof(pat), "\"%s\":", key);
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
     const char *p = strstr(obj, pat);
     if (!p) return fallback;
     p += strlen(pat);
-    while (*p == ' ') p++;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != ':') return fallback;
+    p++;
+    while (*p == ' ' || *p == '\t') p++;
     return atoi(p);
 }
 
@@ -586,21 +595,25 @@ static void fetch_path(const char *api_path) {
     body += 4;
 
     int count = 0;
-    const char *p = strchr(body, '{');
+    const char *p = strstr(body, "\"id\"");
     while (p && count < MAX_CLIPS) {
-        const char *id_pos = strstr(p, "\"id\":\"");
-        if (!id_pos) break;
+        const char *colon = p + 4;
+        while (*colon == ' ' || *colon == '\t') colon++;
+        if (*colon != ':') {
+            p = strstr(p + 4, "\"id\"");
+            continue;
+        }
         ClipItem *c = &g_clips[count];
         memset(c, 0, sizeof(*c));
-        json_get_str(id_pos - 1, "id", c->id, sizeof(c->id));
-        json_get_str(id_pos - 1, "title", c->title, sizeof(c->title));
-        json_get_str(id_pos - 1, "author", c->author, sizeof(c->author));
-        c->likes = json_get_int(id_pos - 1, "likes", 0);
-        c->duration = json_get_int(id_pos - 1, "duration", 15);
+        json_get_str(p, "id", c->id, sizeof(c->id));
+        json_get_str(p, "title", c->title, sizeof(c->title));
+        json_get_str(p, "author", c->author, sizeof(c->author));
+        c->likes = json_get_int(p, "likes", 0);
+        c->duration = json_get_int(p, "duration", 15);
         if (!c->title[0]) snprintf(c->title, sizeof(c->title), "TikTok Video");
         if (!c->author[0]) snprintf(c->author, sizeof(c->author), "@tiktok");
-        count++;
-        p = strchr(id_pos + 6, '{');
+        if (c->id[0]) count++;
+        p = strstr(p + 6, "\"id\"");
     }
     free(buf);
     g_clip_count = count;
@@ -890,8 +903,8 @@ int main(int argc, char **argv) {
 
     VIDEO_Init();
     WPAD_Init();
-    WPAD_SetDataFormat(WPAD_CHAN_0, WPAD_FMT_BTNS_ACC_IR);
-    WPAD_SetVRes(WPAD_CHAN_0, 640, 480);
+    WPAD_SetDataFormat(WPAD_CHAN_ALL, WPAD_FMT_BTNS_ACC_IR);
+    WPAD_SetVRes(WPAD_CHAN_ALL, 640, 480);
 
     rmode = VIDEO_GetPreferredMode(NULL);
     xfb = MEM_K0_TO_K1(SYS_AllocateFramebuffer(rmode));
@@ -940,11 +953,11 @@ int main(int argc, char **argv) {
 
         if (down & WPAD_BUTTON_HOME) break;
 
-        /* Update Wii Hand from IR pointer (real Wii / Dolphin mouse) */
+        /* Update Wii Hand from IR pointer (real Wii Remote / Dolphin mouse) */
         ir_t ir;
         WPAD_IR(WPAD_CHAN_0, &ir);
         bool moved = false;
-        if (ir.valid) {
+        if (ir.valid || ir.smooth_valid) {
             int nx = (int)ir.x;
             int ny = (int)ir.y;
             if (nx < 0) nx = 0; if (nx > 639) nx = 639;
@@ -968,6 +981,26 @@ int main(int argc, char **argv) {
                 moved = true;
             }
             g_ptr_valid = true;
+        }
+
+        /* Fallback: if IR bar isn't seen, check accelerometer tilt when holding B */
+        if (!ir.valid && !ir.smooth_valid && (held & WPAD_BUTTON_B)) {
+            orient_t ori;
+            WPAD_Orientation(WPAD_CHAN_0, &ori);
+            int tdx = (int)(ori.roll * 0.25f);
+            int tdy = (int)(ori.pitch * 0.25f);
+            if (abs(tdx) > 1 || abs(tdy) > 1) {
+                int nx = g_ptr_x + tdx;
+                int ny = g_ptr_y - tdy;
+                if (nx < 0) nx = 0; if (nx > 639) nx = 639;
+                if (ny < 0) ny = 0; if (ny > 479) ny = 479;
+                if (nx != g_ptr_x || ny != g_ptr_y) {
+                    cursor_restore();
+                    g_ptr_x = nx;
+                    g_ptr_y = ny;
+                    moved = true;
+                }
+            }
         }
 
         /* Also allow smooth D-Pad / Nunchuk stick movement of Wii Hand */
