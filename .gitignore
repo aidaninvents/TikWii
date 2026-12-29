@@ -1,0 +1,11 @@
+build/
+dist/
+artifacts/
+*.dol
+*.elf
+*.map
+*.zip
+*.o
+*.d
+server/cache/
+__pycache__/

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TikWii (Beta) — TikTok Search Engine for Wii</title>
+  <style>
+    :root{
+      --bg:#07080f;--card:#10111c;--line:#22263c;
+      --cyan:#00f2ea;--pink:#ff0050;--ok:#22c55e;--txt:#f5f7ff;--mut:#8d96b8;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;min-height:100vh;padding:24px 16px 50px;color:var(--txt);
+      font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+      background:
+        radial-gradient(600px 300px at 15% -40px,rgba(0,242,234,.14),transparent 70%),
+        radial-gradient(500px 300px at 85% -20px,rgba(255,0,80,.16),transparent 70%),
+        var(--bg);
+    }
+    .wrap{max-width:640px;margin:0 auto}
+    .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+    .logo{height:40px}
+    .pill{font-size:12px;font-weight:700;padding:5px 11px;border-radius:999px;background:#0c2b2c;border:1px solid #00f2ea55;color:var(--cyan)}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:14px;box-shadow:0 16px 36px rgba(0,0,0,.4)}
+    h2{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--mut)}
+    .row{display:flex;gap:10px}
+    input[type=text]{flex:1;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:#090a12;color:#fff;font-size:14px;outline:none}
+    input[type=text]:focus{border-color:var(--cyan)}
+    .btn{padding:0 18px;border:none;border-radius:12px;background:linear-gradient(135deg,var(--pink),#cc0042);color:#fff;font-weight:700;font-size:14px;cursor:pointer}
+    .btn.cyan{background:linear-gradient(135deg,#00d6cf,#009aa0);color:#041516}
+    .btn:disabled{opacity:.5}
+    .status{margin-top:8px;font-size:13px;color:var(--mut);min-height:18px}
+    .status.ok{color:var(--ok)}.status.err{color:#ff6b8b}
+    .clip{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid rgba(34,38,60,.8)}
+    .clip:last-child{border-bottom:none}
+    .meta strong{display:block;font-size:14px;margin-bottom:3px}
+    .meta span{font-size:12px;color:var(--cyan)}
+    .del{background:#2d121d;border:1px solid #6e203b;color:#ff8ea8;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer}
+    .empty{text-align:center;color:var(--mut);font-size:13px;padding:14px 0}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <img src="logo.svg" alt="TikWii Beta" class="logo">
+    <span class="pill" id="healthPill">Checking...</span>
+  </div>
+
+  <div class="card">
+    <h2>TikTok Search Engine (yt-dlp)</h2>
+    <div class="row">
+      <input type="text" id="qInput" placeholder="Search TikTok (e.g. minecraft, cats, skate)...">
+      <button class="btn cyan" id="searchBtn">Search</button>
+    </div>
+    <div class="status" id="searchStatus">Results sync straight to your Wii feed.</div>
+  </div>
+
+  <div class="card">
+    <h2>Add Direct TikTok URL</h2>
+    <div class="row">
+      <input type="text" id="urlInput" placeholder="https://www.tiktok.com/@user/video/...">
+      <button class="btn" id="addBtn">Add</button>
+    </div>
+    <div class="status" id="addStatus">Downloaded on demand via yt-dlp &amp; streamed 240&times;426 MJPEG.</div>
+  </div>
+
+  <div class="card">
+    <h2>Live Wii Feed</h2>
+    <div id="feed"><div class="empty">Loading...</div></div>
+  </div>
+</div>
+<script>
+const qInput = document.getElementById('qInput');
+const searchBtn = document.getElementById('searchBtn');
+const searchStatus = document.getElementById('searchStatus');
+const urlInput = document.getElementById('urlInput');
+const addBtn = document.getElementById('addBtn');
+const addStatus = document.getElementById('addStatus');
+const feedEl = document.getElementById('feed');
+const healthPill = document.getElementById('healthPill');
+
+async function loadHealth(){
+  try{
+    const r = await fetch('/api/health');
+    const j = await r.json();
+    healthPill.textContent = (j.ytDlp && j.ffmpeg) ? 'yt-dlp + ffmpeg Ready' : 'Missing yt-dlp/ffmpeg';
+  }catch{ healthPill.textContent = 'Offline'; }
+}
+
+async function loadFeed(){
+  try{
+    const r = await fetch('/api/feed');
+    const j = await r.json();
+    if(!j.items || !j.items.length){
+      feedEl.innerHTML = '<div class="empty">No results yet &mdash; search TikTok above!</div>';
+      return;
+    }
+    feedEl.innerHTML = '';
+    j.items.forEach(it => {
+      const div = document.createElement('div');
+      div.className = 'clip';
+      div.innerHTML = `<div class="meta"><strong>${it.title}</strong><span>${it.author} &bull; ${it.duration}s &bull; ${it.likes} likes</span></div>`;
+      const b = document.createElement('button');
+      b.className = 'del';
+      b.textContent = 'Remove';
+      b.onclick = async () => {
+        await fetch('/api/remove?id=' + encodeURIComponent(it.id), {method:'DELETE'});
+        loadFeed();
+      };
+      div.appendChild(b);
+      feedEl.appendChild(div);
+    });
+  }catch{ feedEl.innerHTML = '<div class="empty">Could not load feed</div>'; }
+}
+
+searchBtn.onclick = async () => {
+  const q = qInput.value.trim();
+  if(!q) return;
+  searchBtn.disabled = true;
+  searchStatus.textContent = 'Searching with yt-dlp...';
+  searchStatus.className = 'status';
+  try{
+    const r = await fetch('/api/search?q=' + encodeURIComponent(q));
+    const j = await r.json();
+    if(!j.ok) throw new Error(j.error || 'Search failed');
+    searchStatus.textContent = `Found ${j.items.length} videos! Press [+] on Wii to load.`;
+    searchStatus.className = 'status ok';
+    loadFeed();
+  }catch(e){
+    searchStatus.textContent = e.message;
+    searchStatus.className = 'status err';
+  }finally{ searchBtn.disabled = false; }
+};
+
+addBtn.onclick = async () => {
+  const url = urlInput.value.trim();
+  if(!url) return;
+  addBtn.disabled = true;
+  addStatus.textContent = 'Downloading via yt-dlp...';
+  addStatus.className = 'status';
+  try{
+    const r = await fetch('/api/add', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({url})
+    });
+    const j = await r.json();
+    if(!j.ok) throw new Error(j.error || 'Add failed');
+    urlInput.value = '';
+    addStatus.textContent = 'Added "' + j.item.title + '"!';
+    addStatus.className = 'status ok';
+    loadFeed();
+  }catch(e){
+    addStatus.textContent = e.message;
+    addStatus.className = 'status err';
+  }finally{ addBtn.disabled = false; }
+};
+
+loadHealth();
+loadFeed();
+</script>
+</body>
+</html>
