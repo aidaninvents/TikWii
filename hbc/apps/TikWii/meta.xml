@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<app version="0.1.0-beta">
+<app version="0.2.0-beta">
   <name>TikWii (Beta)</name>
   <coder>aidaninvents</coder>
-  <version>0.1.0-beta</version>
+  <version>0.2.0-beta</version>
   <release_date>20261228000000</release_date>
   <short_description>Online TikTok search &amp; feed via yt-dlp</short_description>
   <long_description>Online-only TikTok-style vertical video client for Nintendo Wii with a built-in search engine and yt-dlp download/streaming backend.</long_description>
